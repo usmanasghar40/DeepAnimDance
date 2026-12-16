@@ -106,12 +106,38 @@ def init_weights(m):
 class GenNNSke26ToImage(nn.Module):
     """ class that Generate a new image from videoSke from a new skeleton posture
        Fonc generator(Skeleton_dim26)->Image
+       Input: (batch_size, 26, 1, 1) tensor
+       Output: (batch_size, 3, 64, 64) tensor with values in [-1, 1]
     """
     def __init__(self):
         super().__init__()
-        self.input_dim = Skeleton.reduced_dim
+        self.input_dim = Skeleton.reduced_dim  # 26
+        
+        # Using ConvTranspose2d to progressively upsample from (26, 1, 1) to (3, 64, 64)
         self.model = nn.Sequential(
-            # TP-TODO
+            # Input: (batch, 26, 1, 1) -> (batch, 512, 4, 4)
+            nn.ConvTranspose2d(self.input_dim, 512, kernel_size=4, stride=1, padding=0, bias=False),
+            nn.BatchNorm2d(512),
+            nn.ReLU(True),
+            
+            # (batch, 512, 4, 4) -> (batch, 256, 8, 8)
+            nn.ConvTranspose2d(512, 256, kernel_size=4, stride=2, padding=1, bias=False),
+            nn.BatchNorm2d(256),
+            nn.ReLU(True),
+            
+            # (batch, 256, 8, 8) -> (batch, 128, 16, 16)
+            nn.ConvTranspose2d(256, 128, kernel_size=4, stride=2, padding=1, bias=False),
+            nn.BatchNorm2d(128),
+            nn.ReLU(True),
+            
+            # (batch, 128, 16, 16) -> (batch, 64, 32, 32)
+            nn.ConvTranspose2d(128, 64, kernel_size=4, stride=2, padding=1, bias=False),
+            nn.BatchNorm2d(64),
+            nn.ReLU(True),
+            
+            # (batch, 64, 32, 32) -> (batch, 3, 64, 64)
+            nn.ConvTranspose2d(64, 3, kernel_size=4, stride=2, padding=1, bias=False),
+            nn.Tanh()  # Output in range [-1, 1]
         )
         print(self.model)
 
@@ -126,17 +152,65 @@ class GenNNSkeImToImage(nn.Module):
     """ class that Generate a new image from from THE IMAGE OF the new skeleton posture
        SkeletonImage is an image with the skeleton drawed on it
        Fonc generator(SkeletonImage)->Image
+       Input: (batch_size, 3, 64, 64) skeleton image tensor
+       Output: (batch_size, 3, 64, 64) target person image tensor with values in [-1, 1]
     """
     def __init__(self):
         super().__init__()
         self.input_dim = Skeleton.reduced_dim
-        self.model = nn.Sequential(
-            # TP-TODO
+        
+        # U-Net like architecture: Encoder-Decoder with skip connections would be ideal
+        # For simplicity, using a standard encoder-decoder architecture
+        
+        # Encoder: progressively downsample
+        self.encoder = nn.Sequential(
+            # (batch, 3, 64, 64) -> (batch, 64, 32, 32)
+            nn.Conv2d(3, 64, kernel_size=4, stride=2, padding=1, bias=False),
+            nn.LeakyReLU(0.2, inplace=True),
+            
+            # (batch, 64, 32, 32) -> (batch, 128, 16, 16)
+            nn.Conv2d(64, 128, kernel_size=4, stride=2, padding=1, bias=False),
+            nn.BatchNorm2d(128),
+            nn.LeakyReLU(0.2, inplace=True),
+            
+            # (batch, 128, 16, 16) -> (batch, 256, 8, 8)
+            nn.Conv2d(128, 256, kernel_size=4, stride=2, padding=1, bias=False),
+            nn.BatchNorm2d(256),
+            nn.LeakyReLU(0.2, inplace=True),
+            
+            # (batch, 256, 8, 8) -> (batch, 512, 4, 4)
+            nn.Conv2d(256, 512, kernel_size=4, stride=2, padding=1, bias=False),
+            nn.BatchNorm2d(512),
+            nn.LeakyReLU(0.2, inplace=True),
         )
-        print(self.model)
+        
+        # Decoder: progressively upsample
+        self.decoder = nn.Sequential(
+            # (batch, 512, 4, 4) -> (batch, 256, 8, 8)
+            nn.ConvTranspose2d(512, 256, kernel_size=4, stride=2, padding=1, bias=False),
+            nn.BatchNorm2d(256),
+            nn.ReLU(True),
+            
+            # (batch, 256, 8, 8) -> (batch, 128, 16, 16)
+            nn.ConvTranspose2d(256, 128, kernel_size=4, stride=2, padding=1, bias=False),
+            nn.BatchNorm2d(128),
+            nn.ReLU(True),
+            
+            # (batch, 128, 16, 16) -> (batch, 64, 32, 32)
+            nn.ConvTranspose2d(128, 64, kernel_size=4, stride=2, padding=1, bias=False),
+            nn.BatchNorm2d(64),
+            nn.ReLU(True),
+            
+            # (batch, 64, 32, 32) -> (batch, 3, 64, 64)
+            nn.ConvTranspose2d(64, 3, kernel_size=4, stride=2, padding=1, bias=False),
+            nn.Tanh()  # Output in range [-1, 1]
+        )
+        print("Encoder:", self.encoder)
+        print("Decoder:", self.decoder)
 
     def forward(self, z):
-        img = self.model(z)
+        encoded = self.encoder(z)
+        img = self.decoder(encoded)
         return img
 
 
@@ -150,9 +224,10 @@ class GenVanillaNN():
     """
     def __init__(self, videoSke, loadFromFile=False, optSkeOrImage=1):
         image_size = 64
+        self.optSkeOrImage = optSkeOrImage
         if optSkeOrImage==1:        # skeleton_dim26 to image
             self.netG = GenNNSke26ToImage()
-            src_transform = None #transforms.Compose([ transforms.ToTensor(),])
+            src_transform = None  # No transform needed - skeleton is converted to tensor in preprocessSkeleton
             self.filename = 'data/Dance/DanceGenVanillaFromSke26.pth'
         else:                       # skeleton_image to image
             self.netG = GenNNSkeImToImage()
@@ -178,32 +253,81 @@ class GenVanillaNN():
         if loadFromFile and os.path.isfile(self.filename):
             print("GenVanillaNN: Load=", self.filename)
             print("GenVanillaNN: Current Working Directory: ", os.getcwd())
-            self.netG = torch.load(self.filename)
+            self.netG = torch.load(self.filename, weights_only=False)
 
 
     def train(self, n_epochs=20):
-        # TP-TODO
-        pass
+        """ Train the generator network """
+        device = torch.device("cuda:0" if torch.cuda.is_available() else "cpu")
+        print(f"Training on device: {device}")
+        
+        self.netG.to(device)
+        self.netG.apply(init_weights)
+        
+        # Loss and optimizer
+        criterion = nn.MSELoss()
+        optimizer = torch.optim.Adam(self.netG.parameters(), lr=0.0002, betas=(0.5, 0.999))
+        
+        print(f"Starting Training for {n_epochs} epochs...")
+        
+        for epoch in range(n_epochs):
+            running_loss = 0.0
+            for i, (ske_batch, image_batch) in enumerate(self.dataloader):
+                # Move data to device
+                ske_batch = ske_batch.to(device)
+                image_batch = image_batch.to(device)
+                
+                # Zero the gradients
+                optimizer.zero_grad()
+                
+                # Forward pass
+                output = self.netG(ske_batch)
+                
+                # Compute loss
+                loss = criterion(output, image_batch)
+                
+                # Backward pass and optimize
+                loss.backward()
+                optimizer.step()
+                
+                running_loss += loss.item()
+            
+            # Print statistics every epoch
+            avg_loss = running_loss / len(self.dataloader)
+            print(f'Epoch [{epoch + 1}/{n_epochs}] Loss: {avg_loss:.4f}')
+        
+        print('Finished Training')
+        
+        # Save the model
+        self.netG.to('cpu')
+        os.makedirs(os.path.dirname(self.filename), exist_ok=True)
+        torch.save(self.netG, self.filename)
+        print(f"Model saved to {self.filename}")
 
 
     def generate(self, ske):
         """ generator of image from skeleton """
-        # TP-TODO
-        pass
-        # ske_t = self.dataset.preprocessSkeleton(ske)
-        # ske_t_batch = ske_t.unsqueeze(0)        # make a batch
-        # normalized_output = self.netG(ske_t_batch)
-        # res = self.dataset.tensor2image(normalized_output[0])       # get image 0 from the batch
-        # return res
+        self.netG.eval()
+        with torch.no_grad():
+            # Preprocess the skeleton
+            ske_t = self.dataset.preprocessSkeleton(ske)
+            ske_t_batch = ske_t.unsqueeze(0)  # Make a batch of size 1
+            
+            # Generate the image
+            normalized_output = self.netG(ske_t_batch)
+            
+            # Convert tensor to image
+            res = self.dataset.tensor2image(normalized_output[0])  # Get image 0 from the batch
+        return res
 
 
 
 
 if __name__ == '__main__':
-    force = True
-    optSkeOrImage = 1           # use as input a skeleton (1) or an image with a skeleton drawed (2)
+    force = False
+    optSkeOrImage = 2           # use as input a skeleton (1) or an image with a skeleton drawed (2)
     n_epoch = 2000  # 200
-    train = True #False
+    train = 1 #False
     #train = True
 
     if len(sys.argv) > 1:
@@ -220,10 +344,10 @@ if __name__ == '__main__':
 
     if train:
         # Train
-        gen = GenVanillaNN(targetVideoSke, loadFromFile=False)
+        gen = GenVanillaNN(targetVideoSke, loadFromFile=False, optSkeOrImage=optSkeOrImage)
         gen.train(n_epoch)
     else:
-        gen = GenVanillaNN(targetVideoSke, loadFromFile=True)    # load from file        
+        gen = GenVanillaNN(targetVideoSke, loadFromFile=True, optSkeOrImage=optSkeOrImage)    # load from file        
 
 
     # Test with a second video

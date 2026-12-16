@@ -21,17 +21,14 @@ class DanceDemo:
         self.target = VideoSkeleton( "data/taichi1.mp4" )
         self.source = VideoReader(filename_src)
         if typeOfGen==1:           # Nearest
-            print("Generator: GenNeirest")
+            print("Generator: GenNearest")
             self.generator = GenNeirest(self.target)
-        # elif typeOfGen==2:         # VanillaNN
-        #     print("Generator: GenSimpleNN")
-        #     self.generator = GenVanillaNN( self.target, loadFromFile=True, optSkeOrImage=1)
-        # elif typeOfGen==3:         # VanillaNN
-        #     print("Generator: GenSimpleNN")
-        #     self.generator = GenVanillaNN( self.target, loadFromFile=True, optSkeOrImage=2)
-        # elif typeOfGen==4:         # GAN
-        #     print("Generator: GenSimpleNN")
-        #     self.generator = GenGAN( self.target, loadFromFile=True)
+        elif typeOfGen==2:         # VanillaNN with skeleton 26D input
+            print("Generator: GenVanillaNN (skeleton 26D)")
+            self.generator = GenVanillaNN(self.target, loadFromFile=True, optSkeOrImage=1)
+        elif typeOfGen==3:         # GAN
+            print("Generator: GenGAN")
+            self.generator = GenGAN(self.target, loadFromFile=True)
         else:
             print("DanceDemo: typeOfGen error!!!")
 
@@ -42,6 +39,9 @@ class DanceDemo:
         image_err[:, :] = (0, 0, 255)  # (B, G, R)
         for i in range(self.source.getTotalFrames()):
             image_src = self.source.readFrame()
+            # Skip if frame could not be read
+            if image_src is None:
+                continue
             if i%5 == 0:
                 isSke, image_src, ske = self.target.cropAndSke(image_src, ske)
                 if isSke:
@@ -61,15 +61,15 @@ class DanceDemo:
                     self.source.readNFrames( 100 )
         cv2.destroyAllWindows()
 
-
-
 if __name__ == '__main__':
-    # NEAREST = 1
-    # VANILLA_NN_SKE = 2
-    # VANILLA_NN_Image = 3
-    # GAN = 4
-    GEN_TYPE = 1
-    #ddemo = DanceDemo("data/taichi2_full.mp4", GEN_TYPE)
-    ddemo = DanceDemo("data/taichi2.mp4", GEN_TYPE)
-    #ddemo = DanceDemo("data/karate1.mp4", GEN_TYPE)
+
+    GEN_TYPE = 1  # Nearest Neighbor - realistic but no generalization
+    GEN_TYPE = 2  # VanillaNN (26D skeleton) - smooth but blurry
+    # GEN_TYPE = 3  # GAN - sharper, more realistic images
+
+
+    # ddemo = DanceDemo("data/taichi2_full.mp4", GEN_TYPE)
+    # ddemo = DanceDemo("data/taichi2.mp4", GEN_TYPE)
+    ddemo = DanceDemo("data/karate1.mp4", GEN_TYPE)
     ddemo.draw()
+
